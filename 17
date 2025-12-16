@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Operation: Core Recovery Protocol</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* UNSC / ONI Theme */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d121c; /* Deep Space Black */
+            color: #d1d5db; /* Light Gray text */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+        .story-container {
+            width: 100%;
+            max-width: 700px;
+            background-color: #1a2330; /* ONI Blue-Gray */
+            border: 3px solid #00ff88; /* Spartan Green Accent */
+            box-shadow: 0 0 20px #00ff8833;
+            padding: 2.5rem;
+            border-radius: 16px;
+        }
+        .header {
+            color: #00ff88; /* Spartan Green */
+            font-weight: 900;
+            text-shadow: 0 0 5px #00ff88;
+            border-bottom: 2px solid #00ff8855;
+            padding-bottom: 0.75rem;
+            margin-bottom: 1.5rem;
+        }
+        .input-text {
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+        }
+        /* Custom Message Boxes */
+        .status-box {
+            min-height: 100px;
+            font-size: 1.1rem;
+            line-height: 1.6;
+            transition: all 0.3s ease-in-out;
+        }
+        .message-success { background-color: #00ff8822; border-color: #00ff88; color: #00ff88; }
+        .message-error { background-color: #ff336622; border-color: #ff3366; color: #ff3366; }
+        .game-over-message { 
+            background-color: #8b000033; 
+            border-color: #ff0000; 
+            color: #ff0000; 
+            text-shadow: 0 0 5px #ff0000;
+            animation: pulse-red 1s infinite alternate;
+        }
+        
+        #audioPlayer {
+            width: 100%;
+            max-width: 400px;
+            margin: 1rem auto 0;
+            display: block;
+        }
+        #loading-indicator {
+            height: 4px;
+            background-color: #00ff88;
+            width: 0;
+            transition: width 0.3s ease-in-out;
+            border-radius: 9999px;
+            margin-top: 0.5rem;
+        }
+        /* Story content is now just the current stage title/brief */
+        #story-content {
+            padding: 1rem;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            font-size: 0.9rem;
+            color: #9ca3af;
+            min-height: 80px; /* Ensure space for the story title */
+        }
+        @keyframes pulse-red {
+            from { opacity: 1; box-shadow: 0 0 10px #ff0000; }
+            to { opacity: 0.7; box-shadow: 0 0 20px #ff0000; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="story-container">
+    <h1 id="header-title" class="header text-4xl sm:text-5xl text-center">UNSC: RECOVERY PROTOCOL 7.3</h1>
+
+    <div id="story-content" class="text-base sm:text-lg leading-relaxed">
+        <!-- Story section title/brief is injected here. Will be empty on start. -->
+    </div>
+    
+    <!-- AI Audio Section -->
+    <div id="ai-audio-section" class="pt-4 border-t border-gray-700 mb-6">
+        <div id="ai-status" class="text-sm font-semibold mb-3 text-gray-400">AI Status: Anya Operational</div>
+        <button id="listenButton" onclick="generateAndPlayAudio()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-3 rounded-lg text-lg disabled:opacity-50 disabled:cursor-not-allowed">
+            <span id="buttonText">Listen to Briefing (Anya AI)</span>
+        </button>
+        <div id="loading-indicator"></div>
+        <audio id="audioPlayer" controls></audio>
+    </div>
+
+    <!-- Dialogue and Status Message Box (Now Persistent) -->
+    <div id="status-message" class="status-box mt-4 p-4 rounded-lg border text-sm font-semibold">
+        <!-- Dialogue will be injected here -->
+    </div>
+
+    <!-- Input Form for Code Word -->
+    <div id="input-section" class="mt-8 pt-4 border-t border-gray-700">
+        <label for="code-word" class="block text-sm font-bold mb-3 text-gray-400">STATUS: ENCRYPTED MESSAGE RECEIPT (Enter Activation Code)</label>
+        <div class="flex flex-col sm:flex-row gap-4">
+            <input type="text" id="code-word" placeholder="E.g., FROSTBITE"
+                   class="flex-grow p-4 rounded-lg bg-[#0d121c] border border-[#00ff88] focus:ring-green-400 focus:border-green-400 text-gray-100 input-text"
+                   onkeydown="if (event.key === 'Enter') checkCodeWord();">
+            <button onclick="checkCodeWord()" class="choice-button bg-[#00ff88] text-gray-900 font-extrabold py-4 px-8 rounded-lg text-lg">
+                DECRYPT AND TRANSMIT
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- API Configuration ---
+    const apiKey = ""; 
+    const ttsApiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+    const VOICE_NAME = "Aoede"; 
+    const RETRY_MAX = 5;
+    const FAILURE_DELAY_MS = 3000; 
+
+    // --- Game Logic and State Management ---
+    let currentSection = 1;
+    let artifactsCollected = 0;
+    const RECRUIT_NAME = "Bacon"; 
+    
+    // --- Code Word Definitions ---
+    // UPDATED: Final key word changed from ACCESS to MANAGEABLE
+    const FINAL_KEY_WORD = "MANAGEABLE"; 
+
+    // --- Story Map: Updated to fix double entry (S10 now goes directly to 14) ---
+    const STORY_MAP = {
+        // --- LAYER 1: ALPHA ---
+        1: { // FROSTBITE -> 1B | Failures (HEAT, default) -> 2
+            FROSTBITE: { next: '1B', correct: true, message: "Code Verified. Primary Cryo-Array access granted. Now, check the Daily Comms Relay and the Micro Heater Flux Module for your next clues" },
+            HEAT: { next: 2, correct: false, message: "Code Verified. Check the Data Scrubber for signs of intrusion" },
+            default: { next: 2, correct: false, message: "Code Verified. Check the Data Scrubber for signs of intrusion" }
+        },
+        '1B': { // SPAM -> 1C | Failures (COLD, default) -> 2
+            SPAM: { next: '1C', correct: true, message: "Code Verified. communication Restored. Now check the Primary Tempature Interface and the AUX Cooking Array  ." },
+            COLD: { next: 2, correct: false, message: "Code Verified. Check the Data Scrubber for signs of intrusion" },
+            default: { next: 2, correct: false, message: "Code Verified. Check the Data Scrubber for signs of intrusion" }
+        },
+        '1C': { // TEMP -> 3 | Failures (STALL, default) -> 2
+            TEMP: { next: 3, correct: true, message: "Code Verified. Layer 1 unlocked. Primary Artifact access authorized. Proceed to Section 3 for physical retrieval verification." },
+            STALL: { next: 2, correct: false, message: "Code Verified. Check the Data Scrubber for signs of intrusion" },
+            default: { next: 2, correct: false, message: "Code Verified. Check the Data Scrubber for signs of intrusion" }
+        },
+        // --- DEAD END 1 (S2) ---
+        2: { // RETURN -> 1B | Failures (WASH, default) -> 13 (Mission Failure)
+            RETURN: { next: '1B', correct: true, message: "Data Scrubber engaged. Log recovered. Proceed to the next stage." }, 
+            WASH: { next: 13, correct: false, message: "You stumble into a hunter and exhaust your ammo killing it, but you have forgotten hunters always hunt in pairs. You’re killed by a plasma cannon. **Mission Failure.**" }, 
+            default: { next: 13, correct: false, message: "You stumble into a hunter and exhaust your ammo killing it, but you have forgotten hunters always hunt in pairs. You’re killed by a plasma cannon. **Mission Failure.**" }
+        },
+        // --- ARTIFACT 1 VERIFICATION (S3) ---
+        3: { // Red -> 4 | default -> 3 (Retry)
+            RED: { next: 4, correct: true, artifact: 1, message: "Artifact Segment 1 verified and secured. You have completed the first level, dont get cocky, you have a ways to go Recruit. There are reports of Grunt activity near the Max transportation Unit and the offsite exterior office building" },
+            default: { next: 3, correct: false, message: "VERIFICATION FAILED. The code on the exterior of the Artifact Segment is incorrect. Ensure you have the physical object and re-enter the code." }
+        },
+
+        // --- LAYER 2: BETA ---
+        4: { // MAXIMUM -> 4B | Failures (PAPER, default) -> 5
+            MAXIMUM: { next: '4B', correct: true, message: "Code Verified. Mobile Unit access granted. you will need to check the mobile pressure regulation point and the unstable k9 decorative figure" },
+            PAPER: { next: 5, correct: false, message: "Code Verified. Check the outdoor garment dryer and the wiper deactivation for signs of intrusion." },
+            default: { next: 5, correct: false, message: "Code Verified. Check the outdoor garment dryer and the wiper deactivation for signs of intrusion." }
+        },
+        '4B': { // TIRE -> 4C | Failures (WOODSTOCK, default) -> 5
+            TIRE: { next: '4C', correct: true, message: "Code Verified. Pressure regulator secured. Proceed to the NESW Primary Energy Intake port and High altitude Patriotic marker." },
+            WOODSTOCK: { next: 5, correct: false, message: "Code Verified. Check the outdoor garment dryer and the wiper deactivation for signs of intrusion." },
+            default: { next: 5, correct: false, message: "Code Verified. Check the outdoor garment dryer and the wiper deactivation for signs of intrusion." }
+        },
+        '4C': { // FUEL -> 6 | Failures (BRANCH, default) -> 5
+            FUEL: { next: 6, correct: true, message: "Code Verified. Layer 2 unlocked. Secondary Artifact access authorized. Proceed to the fireplace to recover" },
+            BRANCH: { next: 5, correct: false, message: "Code Verified. Check the outdoor garment dryer and the wiper deactivation for signs of intrusion." },
+            default: { next: 5, correct: false, message: "Code Verified. Check the outdoor garment dryer and the wiper deactivation for signs of intrusion." }
+        },
+        // --- DEAD END 2 (S5) ---
+        5: { // WIPER -> 4B | Failures (SOGGY, default) -> 13 (Mission Failure)
+            WIPER: { next: '4B', correct: true, message: "Wiper engaged. Data integrity restored. Proceed to the next stage." }, 
+            SOGGY: { next: 13, correct: false, message: "It's a Jackal Ambush. You’re no match for their shields. **Mission Failure.**" }, 
+            default: { next: 13, correct: false, message: "It's a Jackal Ambush. You’re no match for their shields. **Mission Failure.**" }
+        },
+        // --- ARTIFACT 2 VERIFICATION (S6) ---
+        6: { // Blue -> 7 | default -> 6 (Retry)
+            BLUE: { next: 7, correct: true, artifact: 2, message: "Artifact Segment 2 verified and secured. Keep this up and you will be a spartan soon. Keep moving. Elites have been seen near the Main dining apparatus and the aquatic life containment area. check it out" },
+            default: { next: 6, correct: false, message: "VERIFICATION FAILED. The code on the exterior of the Artifact Segment is incorrect. Ensure you have the physical object and re-enter the code." }
+        },
+
+        // --- LAYER 3: GAMMA ---
+        7: { // SPOT -> 7B | Failures (VISIT, default) -> 8
+            SPOT: { next: '7B', correct: true, message: "Code Verified. Auxiliary Depot security bypassed. Check the antique time Measurement device and the upper Vertical transition system for evidence of alien life." },
+            VISIT: { next: 8, correct: false, message: "Code Verified. Check the halfwall and the surrounding area for new signs of intrusion.." },
+            default: { next: 8, correct: false, message: "Code Verified. Check the halfwall and the surrounding area for new signs of intrusion.." }
+        },
+        '7B': { // SWING -> 7C | Failures (SLIDE, default) -> 8
+            SWING: { next: '7C', correct: true, message: "Code Verified. Inner chamber access granted. Check the China repository module and the digital access terminal for more clues." },
+            SLIDE: { next: 8, correct: false, message: "Code Verified. Check the halfwall and the surrounding area for new signs of intrusion.." },
+            default: { next: 8, correct: false, message: "Code Verified. Check the halfwall and the surrounding area for new signs of intrusion.." }
+        },
+        '7C': { // WORMWOOD -> 9 | Failures (LOGOUT, default) -> 8
+            WORMWOOD: { next: 9, correct: true, message: "Code Verified. Layer 3 unlocked. Final Artifact access authorized. Proceeding to Section 9 for physical retrieval verification." },
+            LOGOUT: { next: 8, correct: false, message: "Code Verified. Check the halfwall and the surrounding area for new signs of intrusion.." },
+            default: { next: 8, correct: false, message: "Code Verified. Check the halfwall and the surrounding area for new signs of intrusion.." }
+        },
+        // --- DEAD END 3 (S8) ---
+        8: { // Walnut -> 7B | Failures (ICE, default) -> 13 (Mission Failure)
+            WALNUT: { next: '7B', correct: true, message: "Cooling protocol engaged. Thermal data stable. Proceed to the next stage." }, 
+            ICE: { next: 13, correct: false, message: "Code Mismatch. Overheat imminent. The Prophet of Spite has bested you. **Mission Failure.**" }, 
+            default: { next: 13, correct: false, message: "Code Mismatch. Overheat imminent. The Prophet of Spite has bested you. **Mission Failure.**" }
+        },
+        // --- ARTIFACT 3 VERIFICATION (S9) ---
+        9: { // Yellow -> 10 | default -> 9 (Retry)
+            YELLOW: { next: 10, correct: true, artifact: 3, message: "Artifact Segment 3 verified and secured. Congratulations. You have retrieved the 3 segments of the Core. Now, proceed to the Final Assembly Terminal. You must combine the three two-letter code fragments into the single **FINAL KEY** word to stabilize the Core." },
+            default: { next: 9, correct: false, message: "VERIFICATION FAILED. The code on the exterior of the Artifact Segment is incorrect. Ensure you have the physical object and re-enter the code." }
+        },
+        
+        // --- STAGE 4: FINAL CORE ASSEMBLY (S10 - Check for MANAGEABLE, goes directly to 14) ---
+        10: { 
+            MANAGEABLE: { next: 14, correct: true, message: "Code Verified. Final Key MANAGEABLE Accepted. Core stabilization complete. You may now disengage all systems and secure your reward. It can be found behind the mixer." },
+            default: { next: 13, correct: false, message: "KEY MISMATCH. The combined code is incorrect. Power core stabilization failed. **Mission Failure.**" }
+        },
+        
+        // --- DEAD END 4 (Not explicitly used) ---
+        11: { /* Unused, will lead to 13 */ default: { next: 13, correct: false, message: "Unexpected failure. Core stabilization aborted. **Mission Failure.**" } },
+        
+        // --- STAGE 5: FINAL KEY ENTRY (S12 - Redundant, kept for safety) ---
+        12: { default: { next: 13, correct: false, message: "System Error. Protocol breach detected. **Mission Failure.**" } },
+        
+        // --- GAME OVER & SUCCESS ---
+        13: {}, 
+        14: {}
+    };
+
+    // --- Story Content - Minimalist Titles/Briefings ---
+    const STORY_SECTIONS = {
+        1: `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 1: ALPHA (1/3)</p>
+            <p class="text-gray-400">Recruit ${RECRUIT_NAME}, Locate the **Primary Burner Surface** and **Main Level Cryogenic Repository** for your first code word.</p>
+        `,
+        '1B': `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 1: ALPHA (2/3)</p>
+            <p class="text-gray-400">Locate the **Daily External Comms Relay** and the **Micro Heater Flux Module**.</p>
+        `,
+        '1C': `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 1: ALPHA (3/3)</p>
+            <p class="text-gray-400">Locate the **Thermal Regulation Dial** and the **AUX Cooking Array**.</p>
+        `,
+        3: `
+            <p class="text-xl font-semibold mb-2 text-white">ARTIFACT 1: VERIFICATION GATE</p>
+            <p class="text-gray-400">**Physically locate the secured Artifact Segment 1** and input the **Verification Code written on its exterior**.</p>
+        `,
+        4: `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 2: BETA (1/3)</p>
+            <p class="text-gray-400">Locate the **MAX Transportation Unit** and the **Unsecured Field Office**.</p>
+        `,
+        '4B': `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 2: BETA (2/3)</p>
+            <p class="text-gray-400">Locate the **Pressure Regulation Point** and the **Unstable K9 Decorative Figure**.</p>
+        `,
+        '4C': `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 2: BETA (3/3)</p>
+            <p class="text-gray-400">Locate the **Primary Energy Intake Port** and the **High-Altitude Marker**.</p>
+        `,
+        6: `
+            <p class="text-xl font-semibold mb-2 text-white">ARTIFACT 2: VERIFICATION GATE</p>
+            <p class="text-gray-400">**Physically locate the secured Artifact Segment 2** and input the **Verification Code written on its exterior**.</p>
+        `,
+        7: `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 3: GAMMA (1/3)</p>
+            <p class="text-gray-400">Locate the **Multi-Person Dining Apparatus** and the **Aquatic Life Containment**.</p>
+        `,
+        '7B': `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 3: GAMMA (2/3)</p>
+            <p class="text-gray-400">Locate the **Antique Time Measurement Device** and the **Vertical Transition System**.</p>
+        `,
+        '7C': `
+            <p class="text-xl font-semibold mb-2 text-white">MISSION LAYER 3: GAMMA (3/3)</p>
+            <p class="text-gray-400">Locate the **China Module Repository** and the **Digital Access Terminal**.</p>
+        `,
+        9: `
+            <p class="text-xl font-semibold mb-2 text-white">ARTIFACT 3: VERIFICATION GATE</p>
+            <p class="text-gray-400">**Physically locate the secured Artifact Segment 3** and input the **Verification Code written on its exterior**.</p>
+        `,
+        10: `
+            <p class="text-xl font-semibold mb-2 text-white">STAGE 4: FINAL CORE ASSEMBLY</p>
+            <p class="text-gray-400">Combine the three two-letter code fragments into the single **FINAL KEY** word, and input it below to complete the mission.</p>
+        `,
+        12: `
+            <p class="text-xl font-semibold mb-2 text-white">STAGE 5: FINAL KEY ENTRY (DEPRECATED)</p>
+            <p class="text-gray-400">Please reset the mission.</p>
+        `,
+        2: `<p class="text-2xl font-extrabold mb-2 text-yellow-500">MISSION DIVERSION: DATA SPIKE (Dead End 1)</p>`,
+        5: `<p class="text-2xl font-extrabold mb-2 text-yellow-500">MISSION DIVERSION: CONTAMINANT SIGNAL (Dead End 2)</p>`,
+        8: `<p class="text-2xl font-extrabold mb-2 text-yellow-500">MISSION DIVERSION: THERMAL OVERLOAD (Dead End 3)</p>`,
+        11: `<p class="text-2xl font-extrabold mb-2 text-yellow-500">MISSION DIVERSION: POWER FAILURE (Dead End 4)</p>`,
+        14: `
+            <p class="text-2xl font-extrabold mb-4 text-green-500 text-center">UNSC MISSION SUCCESS</p>
+            <p class="mt-6 text-2xl text-white font-bold text-center animate-pulse">
+                FINAL CACHE LOCATION:
+            </p>
+            <p class="text-3xl font-extrabold text-center mt-3 text-[#00ff88] p-4 border-4 border-[#00ff88] rounded-lg bg-[#2e3b4d]">
+                BEHIND THE MIXER
+            </p>
+        `,
+        13: `
+            <p class="text-2xl font-extrabold mb-4 text-red-600 text-center game-over-message">MISSION TERMINATED</p>
+            <p class="mt-4 text-lg text-red-400 text-center">
+                (Simulating system reboot in 7 seconds...)
+            </p>
+        `
+    };
+
+    // --- AUDIO UTILITY FUNCTIONS (PCM to WAV Conversion) ---
+    function base64ToArrayBuffer(base64) {
+        const binaryString = atob(base64);
+        const len = binaryString.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) bytes[i] = binaryString.charCodeAt(i);
+        return bytes.buffer;
+    }
+    function pcmToWav(pcm16, sampleRate) {
+        const numChannels = 1, bitsPerSample = 16;
+        const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+        const blockAlign = numChannels * (bitsPerSample / 8);
+        const dataSize = pcm16.length * 2;
+        const buffer = new ArrayBuffer(44 + dataSize);
+        const view = new DataView(buffer);
+        let offset = 0;
+        function writeString(v, o, s) { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+        writeString(view, offset, 'RIFF'); offset += 4;
+        view.setUint32(offset, 36 + dataSize, true); offset += 4;
+        writeString(view, offset, 'WAVE'); offset += 4;
+        view.setUint32(offset, 0x20746d66, true); offset += 4; // 'fmt '
+        view.setUint32(offset, 16, true); offset += 4;
+        view.setUint16(offset, 1, true); offset += 2;
+        view.setUint16(offset, numChannels, true); offset += 2;
+        view.setUint32(offset, sampleRate, true); offset += 4;
+        view.setUint32(offset, byteRate, true); offset += 4;
+        view.setUint16(offset, blockAlign, true); offset += 2;
+        view.setUint16(offset, bitsPerSample, true); offset += 2;
+        writeString(view, offset, 'data'); offset += 4;
+        view.setUint32(offset, dataSize, true); offset += 4;
+        for (let i = 0; i < pcm16.length; i++, offset += 2) view.setInt16(offset, pcm16[i], true);
+        return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    // --- TTS Logic ---
+
+    function setAudioUIState(isLoading, message = 'AI Status: Anya Operational', buttonText = 'Listen to Briefing (Anya AI)') {
+        const button = document.getElementById('listenButton');
+        const buttonTextElement = document.getElementById('buttonText');
+        const statusElement = document.getElementById('ai-status');
+        const loadingIndicator = document.getElementById('loading-indicator');
+
+        button.disabled = isLoading;
+        buttonTextElement.textContent = buttonText;
+        statusElement.textContent = message;
+        loadingIndicator.style.width = isLoading ? '100%' : '0%';
+    }
+
+    async function generateAndPlayAudio(retryCount = 0) {
+        let textToRead = document.getElementById('status-message').textContent.trim();
+        
+        // If the status box is empty or only has the initial prompt, read the main story prompt
+        if (textToRead.length < 50 || textToRead.includes('Enter a code word above')) {
+            // Use the full initial message text if not yet started
+             textToRead = document.getElementById('status-message').textContent.replace('// ANYA:', '').trim();
+        } else {
+             // Remove the Anya prefix for better TTS reading
+             textToRead = textToRead.replace('// ANYA: ', '').trim();
+        }
+        
+        if (!textToRead) {
+            setAudioUIState(false, 'AI Status: Error - No dialogue to read.');
+            return;
+        }
+
+        setAudioUIState(true, 'AI Status: Generating Audio...', 'Generating Audio...');
+
+        const payload = {
+            contents: [{
+                parts: [{ text: textToRead }]
+            }],
+            generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                    voiceConfig: {
+                        prebuiltVoiceConfig: { voiceName: VOICE_NAME }
+                    }
+                }
+            },
+            model: "gemini-2.5-flash-preview-tts"
+        };
+
+        try {
+            const response = await fetch(ttsApiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            const part = result?.candidates?.[0]?.content?.parts?.[0];
+            const audioData = part?.inlineData?.data;
+            const mimeType = part?.inlineData?.mimeType;
+
+            if (audioData && mimeType && mimeType.startsWith("audio/L16;")) {
+                const sampleRateMatch = mimeType.match(/rate=(\d+)/);
+                const sampleRate = sampleRateMatch ? parseInt(sampleRateMatch[1], 10) : 16000;
+                
+                const pcmData = base64ToArrayBuffer(audioData);
+                const pcm16 = new Int16Array(pcmData);
+                const wavBlob = pcmToWav(pcm16, sampleRate);
+                
+                const audioPlayer = document.getElementById('audioPlayer');
+                const audioUrl = URL.createObjectURL(wavBlob);
+                audioPlayer.src = audioUrl;
+                audioPlayer.play();
+
+                setAudioUIState(false, 'AI Status: Playback Active');
+                audioPlayer.onended = () => {
+                    setAudioUIState(false);
+                };
+            } else {
+                throw new Error('Invalid audio data received.');
+            }
+        } catch (error) {
+            console.error('TTS API Call Failed:', error);
+            if (retryCount < RETRY_MAX) {
+                console.log(`Retrying TTS in ${2 ** retryCount}s...`);
+                await new Promise(resolve => setTimeout(resolve, (2 ** retryCount) * 1000));
+                generateAndPlayAudio(retryCount + 1);
+            } else {
+                setAudioUIState(false, 'AI Status: Error - TTS Unavailable.');
+            }
+        }
+    }
+
+    // --- Core Game Functions ---
+
+    function updateUI(message, isCorrect) {
+        const statusEl = document.getElementById('status-message');
+        const codeWordInput = document.getElementById('code-word');
+        
+        statusEl.innerHTML = `// ANYA: ${message.replace(/\n/g, '<br>')}`;
+        statusEl.className = `status-box mt-4 p-4 rounded-lg border text-sm font-semibold ${isCorrect ? 'message-success' : 'message-error'}`;
+        
+        // Update the location brief (story content)
+        // If currentSection exists in STORY_SECTIONS and is not the initial screen (1), display it.
+        if (STORY_SECTIONS[currentSection] && currentSection !== 1) {
+            document.getElementById('story-content').innerHTML = STORY_SECTIONS[currentSection];
+        } else {
+            // If it is the initial screen (1) or a state without a brief (shouldn't happen with 13/14 briefs), clear it.
+            document.getElementById('story-content').innerHTML = '';
+        }
+
+        // Clear input after use
+        codeWordInput.value = '';
+        codeWordInput.focus();
+    }
+
+    function resetGame() {
+        currentSection = 1;
+        artifactsCollected = 0;
+        document.getElementById('header-title').textContent = "UNSC: RECOVERY PROTOCOL 7.3";
+        document.getElementById('input-section').style.display = 'block';
+        document.querySelector('.choice-button').textContent = 'DECRYPT AND TRANSMIT';
+        document.getElementById('audioPlayer').src = '';
+        initialMessage();
+    }
+
+    function checkCodeWord() {
+        const inputEl = document.getElementById('code-word');
+        const inputWord = inputEl.value.trim().toUpperCase();
+        
+        if (!inputWord) {
+            updateUI("INPUT REQUIRED. Enter an activation code.", false);
+            return;
+        }
+
+        const currentMap = STORY_MAP[currentSection];
+        
+        if (currentSection === 14 || currentSection === 13) return; // Game is over
+
+        let result = currentMap[inputWord] || currentMap.default;
+
+        if (result.correct) {
+            // SUCCESS PATH
+            currentSection = result.next;
+            updateUI(result.message, true);
+            
+            if (result.artifact) {
+                artifactsCollected++;
+            }
+            
+            // Check for final success
+            if (currentSection === 14) {
+                document.getElementById('header-title').textContent = "PROTOCOL COMPLETE - CACHE RECOVERED";
+                document.getElementById('input-section').style.display = 'none';
+            }
+
+        } else {
+            // FAILURE/DEAD END PATH
+            updateUI(result.message, false);
+            currentSection = result.next; // Update the section based on failure/dead-end transition
+
+            if (currentSection === 13) {
+                // MISSION TERMINATED - Schedule reboot
+                document.getElementById('header-title').textContent = "MISSION FAILURE - TERMINATION IMMINENT";
+                document.getElementById('input-section').style.display = 'none';
+                // Explicitly set the brief for the failure state
+                document.getElementById('story-content').innerHTML = STORY_SECTIONS[13];
+                
+                // Use a short delay for the message to sink in, then reset
+                setTimeout(resetGame, 7000); 
+
+            }
+            // All other transitions (Dead End S1->S2, S4->S5, S7->S8, or Artifact Retries S3->S3, S6->S6, S9->S9) 
+            // are handled by the single `currentSection = result.next;` and the `updateUI` call above, 
+            // ensuring the brief is updated if the section number changed.
+        }
+    }
+
+    function initialMessage() {
+        const statusEl = document.getElementById('status-message');
+        const storyContentEl = document.getElementById('story-content');
+        
+        const initialText = `
+            Spartan Recruit ${RECRUIT_NAME}, this is your AI Anya. 
+            Your training has been suspended due to a localized covanent intrusion. 
+            You're needed to secure the Core that has been dismantled by rogue Brutes in your area. 
+            The following misson will be your final test, save segments and restore the core, and qualify for the Spartan Mark4 program. 
+            Failure to do so could result in your termination from the program. Good luck.
+            Your are going to have to check multiple areas for clues, what you find hopefully will have you moving in the right direction. 
+            Your first assignment is to check out the following locations and determine which path to follow. 
+            Check the Primary Burner Surface and Main Level Cryogenic Repository.
+        `;
+
+        statusEl.innerHTML = `// ANYA: ${initialText.replace(/\n\s*/g, ' ')}`;
+        statusEl.className = 'status-box mt-4 p-4 rounded-lg border message-success text-sm font-semibold';
+        
+        // Clear the story content to hide the brief on initial load.
+        storyContentEl.innerHTML = ''; 
+        
+        document.getElementById('code-word').disabled = false;
+        document.querySelector('.choice-button').disabled = false;
+    }
+
+    // Initialize the game on load
+    window.onload = function() {
+        initialMessage();
+    };
+
+</script>
+</body>
+</html>
